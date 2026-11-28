@@ -22,6 +22,11 @@ class Settings(BaseSettings):
     copernicus_client_id: str = ""
     copernicus_client_secret: str = ""
 
+    # Satellite download is OFF by default. A full Sentinel-2 product is ~1 GB and
+    # exceeds the 512 MB RAM of the Render free tier (out-of-memory -> restart).
+    # Set SATELLITE_ENABLED=true only on a plan that can handle it.
+    satellite_enabled: bool = False
+
     copernicus_token_url: str = (
         "https://identity.dataspace.copernicus.eu/auth/realms/CDSE"
         "/protocol/openid-connect/token"
