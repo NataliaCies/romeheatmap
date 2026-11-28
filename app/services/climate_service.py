@@ -69,6 +69,9 @@ _FALLBACK_EXCEPTIONS = (
 # Key prefix to track which scenes are currently downloading
 _DOWNLOADING_KEY_PREFIX = "satellite:downloading:"
 
+# Strong references to running background tasks (asyncio keeps only weak ones)
+_background_tasks: set = set()
+
 
 class DataSource(str, Enum):
     SENTINEL2 = "sentinel2+open-meteo"
@@ -172,10 +175,7 @@ class ClimateService:
         weather = await self._fetch_weather(target_date)
         overview = await self._weather_svc.get_overview(target_date)
 
-        # Fire background satellite download (non-blocking)
-        asyncio.create_task(
-            self._background_satellite_download(target_date, weather)
-        )
+        self._maybe_start_satellite_download(target_date, weather)
 
         return overview, DataSource.WEATHER_FALLBACK
 
@@ -190,14 +190,21 @@ class ClimateService:
         weather = await self._fetch_weather(target_date)
         details = self._weather_svc._compute_all_districts(weather, target_date)
 
-        # Fire background satellite download (non-blocking)
-        asyncio.create_task(
-            self._background_satellite_download(target_date, weather)
-        )
+        self._maybe_start_satellite_download(target_date, weather)
 
         return details, DataSource.WEATHER_FALLBACK
 
     # ── Background satellite download ─────────────────────────────────────────
+
+    def _maybe_start_satellite_download(self, target_date: date, weather: DailyWeather) -> None:
+        """Start the background satellite download only when explicitly enabled."""
+        if not self._settings.satellite_enabled:
+            logger.info("satellite_download_skipped",
+                        reason="SATELLITE_ENABLED is false", date=str(target_date))
+            return
+        task = asyncio.create_task(self._background_satellite_download(target_date, weather))
+        _background_tasks.add(task)              # keep a reference until it finishes
+        task.add_done_callback(_background_tasks.discard)
 
     async def _background_satellite_download(
         self, target_date: date, weather: DailyWeather
@@ -207,6 +214,8 @@ class ClimateService:
         Stores result in Redis when done. Next request will hit cache.
         Uses a lock key to prevent parallel downloads of the same scene.
         """
+        if not self._settings.satellite_enabled:
+            return
         lock_key = f"{_DOWNLOADING_KEY_PREFIX}{target_date}"
 
         # Check if already downloading
